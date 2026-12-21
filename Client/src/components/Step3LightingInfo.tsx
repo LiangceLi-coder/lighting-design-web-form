@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { useFieldArray, useFormContext } from "react-hook-form";
+import { useFieldArray, useFormContext, useWatch } from "react-hook-form";
+
+import { acceptedTypes, apiUrl, fileError } from "../form";
 
 export default function Step3LightingDesign({ onBack, onNext }) {
   const {
@@ -7,71 +9,66 @@ export default function Step3LightingDesign({ onBack, onNext }) {
     control,
     trigger,
     setValue,
+    getValues,
     formState: { errors },
   } = useFormContext();
 
   const [allProducts, setAllProducts] = useState([]);
 
+  const [productsError, setProductsError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [retry, setRetry] = useState(0);
+  const uploadedFiles = useWatch({ control, name: "drawingFiles", defaultValue: undefined }) || [];
+  const needsFiles = useWatch({ control, name: "needsFiles" });
+  const [uploadError, setUploadError] = useState("");
   useEffect(() => {
-    const fetchProducts = async () => {
+    const controller = new AbortController();
+    const load = async () => {
+      setLoading(true);
+      setProductsError("");
       try {
-        const res = await fetch("https://lighting-design-web-form.onrender.com/api/products");
+        const res = await fetch(apiUrl("products"), {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(90000)]),
+        });
         const data = await res.json();
-
-        if (!res.ok || !Array.isArray(data)) {
-          throw new Error(data?.message || "Products response was not a list");
-        }
-
-        setAllProducts(data);
-      } catch (err) {
-        console.error("Failed to load /api/products:", err);
-        setAllProducts([]);
+        if (controller.signal.aborted) return;
+        if (res.ok && Array.isArray(data)) setAllProducts(data);
+        else setProductsError(data?.message || "Products are unavailable.");
+      } catch {
+        if (!controller.signal.aborted) setProductsError("Could not load products.");
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
-    fetchProducts();
-  }, []);
+    load();
+    return () => controller.abort();
+  }, [retry]);
 
   const submitHandler = async () => {
-    const isValid = await trigger([
-      "size.length",
-      "size.width",
-      "size.height",
-      "reflectance.ceiling",
-      "reflectance.wall",
-      "reflectance.floor",
-      "workplaneHeight",
-      "illuminance",
-      "emergency",
-      "luminaireType",
-      "standardRequired",
-      "control",
-      "otherInfo",
-    ]);
-
-    if (!isValid) return;
+    const isValid = await trigger(["emergency", "control", "attachedDrawings"], { shouldFocus: true });
+    if (!isValid || needsFiles || uploadError) return;
     onNext();
   };
 
-  const { fields, append, remove } = useFieldArray({
-    control,
-    name: "products",
-  });
-
-  const [uploadedFiles, setUploadedFiles] = useState([]);
+  const { fields, append, remove } = useFieldArray({ control, name: "products" });
 
   const handleFileChange = (e) => {
-    const files = Array.from(e.target.files);
-    const validFiles = files.filter((file) => file.size <= 50 * 1024 * 1024);
-    const limitedFiles = [...uploadedFiles, ...validFiles].slice(0, 5);
-    setUploadedFiles(limitedFiles);
-    setValue("drawingFiles", limitedFiles);
+    const selected = Array.from(e.target.files);
+    e.target.value = "";
+    if (!selected.length) return;
+    const files = [...uploadedFiles, ...selected];
+    const problem = fileError(files);
+    setUploadError(problem);
+    if (problem) return;
+    setValue("drawingFiles", files);
+    setValue("needsFiles", false);
+    trigger("attachedDrawings");
   };
 
   const removeFile = (index) => {
-    const newFiles = [...uploadedFiles];
-    newFiles.splice(index, 1);
-    setUploadedFiles(newFiles);
-    setValue("drawingFiles", newFiles);
+    setUploadError("");
+    setValue("drawingFiles", uploadedFiles.filter((_, i) => i !== index));
+    trigger("attachedDrawings");
   };
 
   const drawingOptions = ["CAD", "Sketch", "Google Earth", "PDF", "REVIT", "None Provided"];
@@ -160,22 +157,29 @@ export default function Step3LightingDesign({ onBack, onNext }) {
 
         <div>
           <h3 className="section-subtitle">Product List</h3>
+          {loading && <p role="status">Loading products...</p>}
+          {productsError && (
+            <div role="alert" className="form-warning">
+              {productsError} You can enter an item number manually.
+              <button type="button" className="btn-outline" onClick={() => setRetry((n) => n + 1)}>
+                Retry loading products
+              </button>
+            </div>
+          )}
+
+          <datalist id="products-list">
+            {allProducts.map((p) => (
+              <option key={p.itemNo} value={p.itemNo}>{p.itemNo} | {p.name} | {p.status}</option>
+            ))}
+          </datalist>
 
           {fields.map((item, index) => (
             <div key={item.id} className="form-grid grid-2">
               <input
-                list={`products-list-${index}`}
-                {...register(`products.${index}.itemNo`, { required: true })}
+                list="products-list"
+                {...register(`products.${index}.itemNo`)}
                 placeholder="Type to search product..."
               />
-
-              <datalist id={`products-list-${index}`}>
-                {allProducts.map((p) => (
-                  <option key={p.itemNo} value={p.itemNo}>
-                    {p.itemNo} | {p.name} | {p.status}
-                  </option>
-                ))}
-              </datalist>
 
               <button type="button" onClick={() => remove(index)} className="btn-outline">
                 Remove
@@ -200,13 +204,21 @@ export default function Step3LightingDesign({ onBack, onNext }) {
           <div className="form-grid grid-3">
             {drawingOptions.map((option) => (
               <label key={option}>
-                <input type="checkbox" value={option} {...register("attachedDrawings", { required: true })} />
+                <input type="checkbox" value={option} {...register("attachedDrawings", {
+                  validate: (types) => {
+                    if (!types?.length) return "Select a drawing type or None Provided.";
+                    if (types.includes("None Provided") && (types.length > 1 || getValues("drawingFiles")?.length)) {
+                      return "None Provided cannot be combined with drawing types or uploaded files.";
+                    }
+                    return true;
+                  },
+                })} />
                 {option}
               </label>
             ))}
           </div>
           {errors.attachedDrawings && (
-            <p className="text-red-500 text-sm mt-1">This field is required</p>
+            <p className="text-red-500 text-sm mt-1">{errors.attachedDrawings.message}</p>
           )}
         </div>
 
@@ -216,10 +228,26 @@ export default function Step3LightingDesign({ onBack, onNext }) {
             <input
               type="file"
               multiple
-              accept=".pdf,.dwg,.jpg,.jpeg,.png,.svg,.zip,.rar"
+              accept={acceptedTypes}
               onChange={handleFileChange}
               className="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-[#00B388] file:text-white hover:file:bg-[#00a177]"
             />
+            {needsFiles && (
+              <div role="alert" className="form-warning">
+                Files cannot be restored after a reload. Please reattach your drawings.
+                <button className="btn-outline" type="button" onClick={() => setValue("needsFiles", false)}>
+                  Continue without previous files
+                </button>
+              </div>
+            )}
+            {uploadError && (
+              <div role="alert" className="form-warning">
+                {uploadError} No files from the last selection were added.
+                <button type="button" className="btn-outline" onClick={() => setUploadError("")}>
+                  Dismiss
+                </button>
+              </div>
+            )}
             {uploadedFiles.length > 0 && (
               <ul className="mt-4 text-left">
                 {uploadedFiles.map((file, index) => (
@@ -239,7 +267,7 @@ export default function Step3LightingDesign({ onBack, onNext }) {
           <button type="button" onClick={onBack} className="btn-outline">
             Back
           </button>
-          <button type="button" onClick={submitHandler} className="btn-accent">
+          <button type="button" onClick={submitHandler} disabled={!!needsFiles || !!uploadError} className="btn-accent">
             Next
           </button>
         </div>
