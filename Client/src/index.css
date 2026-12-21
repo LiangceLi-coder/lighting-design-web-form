@@ -294,7 +294,25 @@ body::-webkit-scrollbar {
   justify-content: center;
 }
 
+.form-warning {
+  padding: 16px;
+  color: #762910;
+  background: #fff6ec;
+  border: 1px solid #f0c79e;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+
+.form-panel dd,
+.upload-zone li,
+.form-panel li {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
 .form-panel {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   width: min(980px, 92vw);
   background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(16px);
@@ -533,11 +551,46 @@ body::-webkit-scrollbar {
 }
 
 @media (max-width: 720px) {
+  .site-header__inner {
+    padding: 14px 18px;
+  }
+
+  .site-brand__text {
+    display: none;
+  }
+
+  .site-logo {
+    height: 32px;
+    max-width: 42vw;
+  }
+
+  .form-page {
+    padding: 24px 12px;
+  }
+
+  .form-panel {
+    padding: 24px 18px;
+  }
+
+  .hero-title {
+    font-size: clamp(1.75rem, 8vw, 2.2rem);
+  }
+
+  .upload-zone {
+    padding: 12px;
+  }
+
+  .upload-zone li {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
   .hero {
     padding: 72px 20px 32px;
   }
 
   .hero-card {
+    max-width: 100%;
     padding: 48px 24px;
   }
 
