@@ -1,10 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useFormContext, useWatch } from "react-hook-form";
-
-const areaTypesWithSubSelection = [
-  "Sports Lighting - Outdoors",
-  "Sports Lighting - Indoors",
-];
+import { apiUrl, sportsAreas } from "../form";
 
 const sportsAreaOptions = [
   "Aquatic Centres",
@@ -44,7 +40,6 @@ export default function Step2Transport({ onNext, onBack }) {
     formState: { errors },
   } = useFormContext();
 
-  const [showOpportunityFields, setShowOpportunityFields] = useState(false);
   const [searchResults, setSearchResults] = useState([]);
   const [selectedOpportunity, setSelectedOpportunity] = useState(() => {
     const id = getValues("opportunityId");
@@ -57,7 +52,6 @@ export default function Step2Transport({ onNext, onBack }) {
   );
   const [searchError, setSearchError] = useState("");
   const [isAdvancing, setIsAdvancing] = useState(false);
-  const latestSearchId = useRef(0);
   const isAdvancingRef = useRef(false);
 
   const linkToOpportunity = useWatch({ control, name: "linkToOpportunity" });
@@ -65,8 +59,33 @@ export default function Step2Transport({ onNext, onBack }) {
   const selectedAreaType = useWatch({ control, name: "dropdown" });
 
   useEffect(() => {
-    setShowOpportunityFields(linkToOpportunity === "Yes");
-  }, [linkToOpportunity]);
+    const term = searchKeyword.trim();
+    setSearchResults([]);
+    setSearchError("");
+    if (linkToOpportunity !== "Yes" || opportunityExists !== "Yes" ||
+        selectedOpportunity || term.length < 2) {
+      setIsSearching(false);
+      return;
+    }
+    const controller = new AbortController();
+    setIsSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(apiUrl("opportunities?q=" + encodeURIComponent(term)), {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(90000)]),
+        });
+        const data = await res.json();
+        if (controller.signal.aborted) return;
+        if (res.ok && Array.isArray(data)) setSearchResults(data);
+        else setSearchError(data?.message || "Unable to search opportunities. Please try again.");
+      } catch {
+        if (!controller.signal.aborted) setSearchError("Unable to search opportunities. Please try again.");
+      } finally {
+        if (!controller.signal.aborted) setIsSearching(false);
+      }
+    }, 300);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [linkToOpportunity, opportunityExists, searchKeyword, selectedOpportunity]);
 
   const businessdivision = ["Haneco", "Lucesco", "Kasta"];
 
@@ -78,18 +97,19 @@ export default function Step2Transport({ onNext, onBack }) {
     const fieldsToValidate = [
       "contractor",
       "activeTender",
+      "linkToOpportunity",
       "salesTerritory",
       "estimatedValue",
       "estimatedSupplyDate",
       "dropdown",
     ];
 
-    if (areaTypesWithSubSelection.includes(selectedAreaType)) {
+    if (sportsAreas.includes(selectedAreaType)) {
       fieldsToValidate.push("sportsArea");
     }
 
     if (linkToOpportunity === "Yes") {
-      fieldsToValidate.push("linkToOpportunity", "opportunityExists");
+      fieldsToValidate.push("opportunityExists");
 
       if (opportunityExists === "Yes") {
         fieldsToValidate.push("opportunityId");
@@ -104,7 +124,7 @@ export default function Step2Transport({ onNext, onBack }) {
       }
     }
 
-    const isValid = await trigger(fieldsToValidate);
+    const isValid = await trigger(fieldsToValidate, { shouldFocus: true });
     if (!isValid) {
       isAdvancingRef.current = false;
       setIsAdvancing(false);
@@ -123,7 +143,7 @@ export default function Step2Transport({ onNext, onBack }) {
           <label>
             Contractor <span className="badge-required">Required</span>
           </label>
-          <input type="text" {...register("contractor", { required: true })} />
+          <input type="text" {...register("contractor", { required: true, validate: (v) => !!v.trim() })} />
           {errors.contractor && (
             <p className="text-red-500 text-sm">This field is required</p>
           )}
@@ -167,7 +187,7 @@ export default function Step2Transport({ onNext, onBack }) {
           )}
         </div>
 
-        {showOpportunityFields && (
+        {linkToOpportunity === "Yes" && (
           <div className="form-grid">
             <div>
               <label>The opportunity is existing</label>
@@ -191,49 +211,13 @@ export default function Step2Transport({ onNext, onBack }) {
                     type="text"
                     placeholder="Type keyword to search..."
                     value={searchKeyword}
-                    onChange={async (e) => {
+                    onChange={(e) => {
                       const keyword = e.target.value;
-                      const query = keyword.trim();
-                      const searchId = ++latestSearchId.current;
                       setSearchKeyword(keyword);
                       setValue("opportunitySearchName", keyword);
-                      setSearchError("");
+                      setSearchResults([]);
                       setSelectedOpportunity(null);
                       setValue("opportunityId", "");
-
-                      if (query.length < 2) {
-                        setSearchResults([]);
-                        setIsSearching(false);
-                        return;
-                      }
-
-                      setIsSearching(true);
-                      try {
-                        const res = await fetch(
-                          `https://lighting-design-web-form.onrender.com/api/opportunities?q=${encodeURIComponent(
-                            query
-                          )}`
-                        );
-                        const data = await res.json();
-
-                        if (!res.ok || !Array.isArray(data)) {
-                          throw new Error(data?.message || "Opportunity search failed");
-                        }
-
-                        if (searchId === latestSearchId.current) {
-                          setSearchResults(data);
-                        }
-                      } catch (err) {
-                        console.error("Search opportunities error:", err);
-                        if (searchId === latestSearchId.current) {
-                          setSearchResults([]);
-                          setSearchError("Unable to search opportunities. Please try again.");
-                        }
-                      } finally {
-                        if (searchId === latestSearchId.current) {
-                          setIsSearching(false);
-                        }
-                      }
                     }}
                   />
                 </div>
@@ -248,11 +232,11 @@ export default function Step2Transport({ onNext, onBack }) {
                 {searchResults.length > 0 && (
                   <div className="absolute z-10 bg-white border border-gray-200 w-full rounded-xl mt-2 max-h-64 overflow-y-auto shadow-lg">
                     {searchResults.map((opp) => (
-                      <div
+                      <button type="button"
                         key={opp.id}
-                        className="p-3 hover:bg-gray-100 cursor-pointer"
+                        className="p-3 hover:bg-gray-100 cursor-pointer w-full text-left"
                         onClick={() => {
-                          setValue("opportunityId", opp.id);
+                          setValue("opportunityId", opp.id, { shouldValidate: true });
                           setValue("opportunitySearchName", opp.name);
                           setSelectedOpportunity(opp);
                           setSearchKeyword(opp.name);
@@ -261,9 +245,9 @@ export default function Step2Transport({ onNext, onBack }) {
                       >
                         <p className="font-medium text-gray-900">{opp.name}</p>
                         <p className="text-sm text-gray-500">
-                          Stage: {opp.stageName} � Close: {opp.closeDate}
+                          Stage: {opp.stageName} · Close: {opp.closeDate}
                         </p>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 )}
@@ -325,7 +309,7 @@ export default function Step2Transport({ onNext, onBack }) {
                 <label>
                   Opportunity Name <span className="badge-required">Required</span>
                 </label>
-                <input type="text" {...register("opportunityname", { required: true })} />
+                <input type="text" {...register("opportunityname", { required: true, validate: (v) => !!v.trim() })} />
                 {errors.opportunityname && (
                   <p className="text-red-500 text-sm">This field is required</p>
                 )}
@@ -341,7 +325,7 @@ export default function Step2Transport({ onNext, onBack }) {
                 <label>
                   Stage <span className="badge-required">Required</span>
                 </label>
-                <select {...register("stage")}>
+                <select {...register("stage", { required: true })}>
                   <option value="" className="text-gray-400">
                     Select option
                   </option>
@@ -358,9 +342,9 @@ export default function Step2Transport({ onNext, onBack }) {
                 <label>
                   Probability (%) <span className="badge-required">Required</span>
                 </label>
-                <input type="number" min={0} max={100} {...register("probability", { required: true })} />
+                <input type="number" min={0} max={100} {...register("probability", { required: true, min: 0, max: 100 })} />
                 {errors.probability && (
-                  <p className="text-red-500 text-sm">This field is required</p>
+                  <p className="text-red-500 text-sm">Enter a probability from 0 to 100.</p>
                 )}
               </div>
             )}
@@ -432,7 +416,7 @@ export default function Step2Transport({ onNext, onBack }) {
           )}
         </div>
 
-        {areaTypesWithSubSelection.includes(selectedAreaType) && (
+        {sportsAreas.includes(selectedAreaType) && (
           <div>
             <label>
               LDR Category <span className="badge-required">Required</span>

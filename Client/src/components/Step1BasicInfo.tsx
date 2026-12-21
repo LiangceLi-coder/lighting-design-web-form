@@ -1,36 +1,15 @@
-import React, { useEffect, useRef } from "react";
-import { useFormContext, useWatch } from "react-hook-form";
+import React from "react";
+import { useFormContext } from "react-hook-form";
 
 export default function Step1BasicInfo({ onNext }) {
   const {
     register,
-    setValue,
-    control,
     formState: { errors },
     trigger,
   } = useFormContext();
 
-  const selectedTerritory = useWatch({ control, name: "territory" });
-  const hasMountedTerritory = useRef(false);
-
-  useEffect(() => {
-    if (!hasMountedTerritory.current) {
-      hasMountedTerritory.current = true;
-      return;
-    }
-
-    setValue("wholesaler", "");
-  }, [selectedTerritory, setValue]);
-
   const handleNextClick = async () => {
-    const isValid = await trigger([
-      "role",
-      "territory",
-      "wholesaler",
-      "address.line1",
-      "phone",
-      "email",
-    ]);
+    const isValid = await trigger(["role", "address.line1"], { shouldFocus: true });
     if (!isValid) return;
     onNext();
   };
@@ -95,7 +74,7 @@ export default function Step1BasicInfo({ onNext }) {
           <input
             type="text"
             placeholder="Address Line 1"
-            {...register("address.line1", { required: true })}
+            {...register("address.line1", { required: true, validate: (v) => !!v.trim() })}
           />
           <div className="form-grid grid-2">
             <input type="text" placeholder="Address Line 2" {...register("address.line2")} />
